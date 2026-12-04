@@ -1,5 +1,11 @@
 # What's new
 
+## v0.11.6
+**Guild Milestones is now made for WoW: Forever only.**
+- The addon no longer lists Midnight, so CurseForge and the game show it as a WoW: Forever addon (1.60.1).
+- The addon carries its CurseForge project number, so the CurseForge app recognises copies installed from the zip and can update them.
+- New versions now reach CurseForge automatically when they're released.
+
 ## v0.11.5
 **Crafting materials are no longer announced in guild chat, and you can silence any item.**
 - Blue (or better) ore, cloth, herbs, gems and other crafting materials stay out of guild chat by default. Want them back? /gms → Settings → Crafting materials → On.

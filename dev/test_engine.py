@@ -190,7 +190,7 @@ def write_sv(levels):
 E.save_state({})
 os.remove(E.STATE_FILE)
 write_sv([(f"P{i}", 9) for i in range(12)])
-c = cfg(game_folder=str(game), welcome_new=True)
+c = cfg(game_folder=str(game), welcome_new=True, mvp_poll=False)   # the Friday vote would add a post depending on the clock
 logs = []
 eng = E.Engine(c, logs.append)
 eng.check()                                       # first run: baseline

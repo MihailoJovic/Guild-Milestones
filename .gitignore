@@ -12,3 +12,6 @@ error.log
 CLAUDE.md
 research_notes/
 reports/
+
+# stray hand-made zips in the main folder
+/GuildMilestones.zip
