@@ -1,5 +1,12 @@
 # What's new
 
+## v0.11.7
+**Item levels for the whole guild, and you hear from everyone who's online.**
+- Each player's addon now shares their average equipped item level: at login, after a gear change, and every 20 minutes.
+- Roll call: when you log in, everyone online with the addon answers with their item level, attunements and addon version. You no longer miss people who logged in before you.
+- The addon remembers which version each guildmate runs, so you can tell "doesn't have the addon" from "not heard from yet".
+- Everything is saved in the addon's file, ready for your spreadsheet.
+
 ## v0.11.6
 **Guild Milestones is now made for WoW: Forever only.**
 - The addon no longer lists Midnight, so CurseForge and the game show it as a WoW: Forever addon (1.60.1).

@@ -96,6 +96,54 @@ W.clear(); SlashCmdList["GUILDMILESTONES"]("unignore 9446")
 check("unignore by number", W.printed("will be announced again"), W.out[1])
 check("announced again", loot(9446, "Electrocutioner Leg") ~= nil)
 
+-- v0.11.7: item level, profiles and the roll call
+local function profile(name)
+    for _, r in ipairs(GuildMilestonesDB.profiles or {}) do if r:match("^([^|]*)") == name then return r end end
+end
+GetAverageItemLevel = function() return 51.4, 48.6 end           -- (overall, equipped) like the character sheet
+check("item level from the game", W.ns.ItemLevel() == 49, W.ns.ItemLevel())
+GetAverageItemLevel = nil
+local gear = { [1] = 50, [5] = 52, [16] = 60 }                       -- head, chest, a two-hander; the rest empty
+function GetInventoryItemLink(_, slot) return gear[slot] and ("|Hitem:" .. (90000 + slot) .. "::|h[x]|h") or nil end
+C_Item = { GetDetailedItemLevelInfo = function(link) return gear[tonumber(link:match("|Hitem:(%d+)")) - 90000] end }
+local realInstant = GetItemInfoInstant
+GetItemInfoInstant = function(link)
+    local slot = tonumber(tostring(link):match("|Hitem:(%d+)")) - 90000
+    return 0, "", "", slot == 16 and "INVTYPE_2HWEAPON" or "INVTYPE_HEAD", 0, 2, 0
+end
+check("item level worked out slot by slot (two-hander counts twice)", W.ns.ItemLevel() == math.floor((50 + 52 + 60 + 60) / 16 + 0.5), W.ns.ItemLevel())
+
+W.clear(); W.ns.SendProfile(true); W.run()
+local sent
+for _, m in ipairs(W.addon) do if m.text:match("^P|") then sent = m.text end end
+check("my profile is shared", sent and sent:match("^P|Stronk Bmf|14||0%.%d+%.%d+$"), sent)
+check("and saved for the spreadsheet", profile("Stronk Bmf") and profile("Stronk Bmf"):match("^Stronk Bmf|14|0%.%d+%.%d+|%d+$"), profile("Stronk Bmf"))
+
+W.fire("CHAT_MSG_ADDON", "GMS1", "P|Tic Tac|57|ony,mc|0.11.7", "GUILD", "Tic Tac")
+check("a guildmate's item level is saved", profile("Tic Tac") and profile("Tic Tac"):match("^Tic Tac|57|0%.11%.7|%d+$"), profile("Tic Tac"))
+local tic
+for _, r in ipairs(GuildMilestonesDB.keys) do if r:match("^Tic Tac|") then tic = r end end
+check("and their attunements", tic and tic:match("^Tic Tac|ony,mc|"), tic)
+
+W.fire("CHAT_MSG_ADDON", "GMS1", "V|0.10.1", "GUILD", "Nevidjeno Crn")
+check("an older copy is recorded as running the addon", profile("Nevidjeno Crn") and profile("Nevidjeno Crn"):match("^Nevidjeno Crn||0%.10%.1|"), profile("Nevidjeno Crn"))
+W.fire("CHAT_MSG_ADDON", "GMS1", "P|Nevidjeno Crn|44||0.11.7", "GUILD", "Nevidjeno Crn")
+check("later item level fills in", profile("Nevidjeno Crn"):match("^Nevidjeno Crn|44|0%.11%.7|"), profile("Nevidjeno Crn"))
+
+W.clear(); W.fire("CHAT_MSG_ADDON", "GMS1", "R|0.11.7", "GUILD", "Tic Tac"); W.run()
+local replied = false
+for _, m in ipairs(W.addon) do if m.text:match("^P|Stronk Bmf|") then replied = true end end
+check("roll call answered with my profile", replied)
+W.clear(); W.fire("CHAT_MSG_ADDON", "GMS1", "R|0.11.7", "GUILD", "Nevidjeno Crn"); W.run()
+check("but only once a minute, whoever asks", #W.addon == 0, #W.addon)
+
+gear[3] = 58                                                          -- put on shoulders
+W.clear(); W.fire("PLAYER_EQUIPMENT_CHANGED", 3, false); W.fire("PLAYER_EQUIPMENT_CHANGED", 3, false); W.run()
+local updates = 0
+for _, m in ipairs(W.addon) do if m.text:match("^P|") then updates = updates + 1 end end
+check("a gear change shares the new item level once", updates == 1 and profile("Stronk Bmf"):match("^Stronk Bmf|18|"), updates .. " " .. profile("Stronk Bmf"))
+C_Item, GetInventoryItemLink, GetItemInfoInstant = nil, nil, realInstant
+
 -- the troubleshooting log
 W.clear(); SlashCmdList["GUILDMILESTONES"]("debug")
 check("/gms debug shows who I am and what arrived", W.printed("you are 'Stronk Bmf'") and W.printed("Read from guild chat: 5"), W.out[1])

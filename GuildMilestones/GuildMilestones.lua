@@ -1,4 +1,4 @@
--- Guild Milestones 0.11.6
+-- Guild Milestones 0.11.7
 --
 -- What it does (nothing to set up, just play):
 --   * Announces YOUR OWN milestones in guild chat the moment they happen: level milestones,
@@ -15,7 +15,7 @@ ns = ns or {}                         -- shared with UI.lua
 
 GuildMilestonesDB = GuildMilestonesDB or {}
 
-local VERSION = "0.11.6"
+local VERSION = "0.11.7"
 local PREFIX = "GMS1"                 -- hidden addon channel: lets other copies log what was announced
 local TAG = "|cfff2b84bGuild Milestones|r "
 local SCAN_INTERVAL = 60              -- seconds between roster requests
@@ -642,6 +642,92 @@ local function CheckKeys(announce)
 end
 ns.CheckKeys = CheckKeys
 
+-- ---------------------------------------------------- item level and roll call
+-- Each copy shares a small profile: item level, attunements and addon version. It goes out at login,
+-- after a gear change, every 20 minutes, and when someone who just logged in asks for a roll call,
+-- so an officer hears everyone who is online, not only people who log in after them.
+-- Profiles are saved as "Name|ilvl|version|time" rows in GuildMilestonesDB.profiles.
+local GEAR_SLOTS = { 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17 }   -- not shirt (4) or tabard (19)
+
+local function SlotItemLevel(slot)
+    local link = GetInventoryItemLink and GetInventoryItemLink("player", slot)
+    if not link then return nil, nil end
+    local ok, lvl = pcall(function()
+        if C_Item and C_Item.GetDetailedItemLevelInfo then return C_Item.GetDetailedItemLevelInfo(link) end
+    end)
+    lvl = ok and tonumber(lvl) or nil
+    if not lvl then
+        local ok2, _, _, _, l = pcall(GetItemInfoFn or GetItemInfo, link)
+        lvl = ok2 and tonumber(l) or nil
+    end
+    local equipLoc
+    pcall(function()
+        local info = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+        if info then _, _, _, equipLoc = info(link) end
+    end)
+    return lvl, equipLoc
+end
+
+-- Average item level of what you're wearing, the way the character sheet counts it:
+-- 16 slots, empty slots count as 0, and a two-handed weapon counts for both hands.
+local function ItemLevel()
+    if GetAverageItemLevel then                 -- returns (overall, equipped): we want what's worn
+        local ok, _, equipped = pcall(GetAverageItemLevel)
+        if ok and tonumber(equipped) and equipped > 0 then return math.floor(equipped + 0.5) end
+    end
+    local sum, any = 0, false
+    for _, slot in ipairs(GEAR_SLOTS) do
+        local lvl, loc = SlotItemLevel(slot)
+        if lvl then
+            any = true
+            sum = sum + lvl
+            if slot == 16 and loc == "INVTYPE_2HWEAPON" and not GetInventoryItemLink("player", 17) then sum = sum + lvl end
+        end
+    end
+    return any and math.floor(sum / #GEAR_SLOTS + 0.5) or nil
+end
+ns.ItemLevel = ItemLevel
+
+local function StoreProfile(who, ilvl, version)
+    local old
+    for _, line in ipairs(GuildMilestonesDB.profiles or {}) do
+        if line:match("^([^|]*)") == who then old = line end
+    end
+    local oi, ov = (old or ""):match("^[^|]*|(%d*)|([^|]*)|")
+    StoreRow("profiles", who, table.concat({ who, ilvl or oi or "", version or ov or "", time() }, "|"))
+end
+
+local lastProfile, lastIlvl = nil, nil
+local function SendProfile(force)
+    if not IsInGuild() then return end
+    if not force and lastProfile and time() - lastProfile < 60 then return end   -- at most once a minute
+    lastProfile = time()
+    CheckKeys(false)
+    local me, ilvl = Me(), ItemLevel()
+    lastIlvl = ilvl
+    StoreProfile(me, ilvl, VERSION)
+    Tell("P|" .. me .. "|" .. (ilvl or "") .. "|" .. (myKeys or "") .. "|" .. VERSION)
+end
+ns.SendProfile = SendProfile
+
+local gearPending = false
+local function GearChanged()                 -- the game fires this once per slot: wait for the dust to settle
+    if gearPending then return end
+    gearPending = true
+    After(5, function()
+        gearPending = false
+        local now = ItemLevel()
+        if now and now ~= lastIlvl then SendProfile(true) end
+    end)
+end
+
+local answered = nil
+local function OnRollCall()                  -- someone just logged in and asked who's around
+    if answered and time() - answered < 60 then return end
+    answered = time()
+    After(2 + math.random() * 10, function() SendProfile(true) end)   -- spread out so 30 replies don't collide
+end
+
 -- ------------------------------------------------------- looking for group
 -- What you're looking for (set in the window's Groups tab), shared with guildmates for 90 minutes.
 local LFG_TTL = 90 * 60
@@ -1155,7 +1241,7 @@ f:RegisterEvent("GUILD_ROSTER_UPDATE")
 f:RegisterEvent("PLAYER_LOGOUT")
 for _, ev in ipairs({ "GUILD_TRADESKILL_UPDATE", "SKILL_LINES_CHANGED", "CHAT_MSG_SKILL", "CHAT_MSG_ADDON",
                       "CHAT_MSG_LOOT", "PLAYER_DEAD", "ENCOUNTER_END", "QUEST_TURNED_IN",
-                      "ADDON_RESTRICTION_STATE_CHANGED", "CHAT_MSG_GUILD", "CHAT_MSG_OFFICER",
+                      "ADDON_RESTRICTION_STATE_CHANGED", "PLAYER_EQUIPMENT_CHANGED", "CHAT_MSG_GUILD", "CHAT_MSG_OFFICER",
                       "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN" }) do
     pcall(f.RegisterEvent, f, ev)       -- not every client has every event
 end
@@ -1184,6 +1270,13 @@ f:SetScript("OnEvent", function(_, event, ...)
         After(8, function() CheckSkills(false); skillsReady = true end)   -- baseline, announces nothing
         After(20, function() Tell("V|" .. VERSION) end)                    -- for the "newer version" notice
         After(12, function() CheckKeys(false) end)                         -- tell the guild our attunements
+        After(30, function()                                               -- our profile, then a roll call:
+            SendProfile(true)                                              -- everyone online answers with theirs
+            Tell("R|" .. VERSION)
+        end)
+        if C_Timer and C_Timer.NewTicker then
+            C_Timer.NewTicker(20 * 60, function() SendProfile(false) end)   -- and every 20 minutes
+        end
         After(25, function()                                               -- still looking for a group? say so again
             local m = ns.MyLFG()
             if m then ns.SetLFG(m.role, (function() local t = {} for x in m.wants:gmatch("[^,]+") do t[#t + 1] = x end return t end)()) end
@@ -1221,6 +1314,8 @@ f:SetScript("OnEvent", function(_, event, ...)
         After(2, function() CheckKeys(true) end)          -- that quest may have finished an attunement
     elseif event == "SKILL_LINES_CHANGED" or event == "CHAT_MSG_SKILL" then
         SkillsChanged()
+    elseif event == "PLAYER_EQUIPMENT_CHANGED" then
+        GearChanged()
     elseif event == "CHAT_MSG_ADDON" then
         local prefix, text, channel, sender = ...
         if Secret(prefix) or Secret(text) or Secret(sender) then
@@ -1233,11 +1328,26 @@ f:SetScript("OnEvent", function(_, event, ...)
         end
         local ver = prefix == PREFIX and tostring(text):match("^V|(%d+%.%d+%.?%d*)$")
         if ver then
-            if not IsMe(sender) then OnVersion(ver, sender) end
+            if not IsMe(sender) then
+                OnVersion(ver, sender)
+                StoreProfile(Short(sender), nil, ver)                          -- they run the addon, this version
+            end
             return
         end
         local mine = IsMe(sender)
         if prefix == PREFIX and channel == "GUILD" and not mine then
+            local pw, pi, pk, pv = tostring(text):match("^P|([^|]+)|(%d*)|([%a,]*)|([%d%.]+)$")   -- a guildmate's profile
+            if pw then
+                StoreRow("keys", pw, pw .. "|" .. pk .. "|" .. time())
+                StoreProfile(pw, pi ~= "" and pi or nil, pv)
+                OnVersion(pv, sender)
+                return
+            end
+            if tostring(text):match("^R|") then                                  -- a roll call: answer with ours
+                StoreProfile(Short(sender), nil, tostring(text):match("^R|([%d%.]+)"))
+                OnRollCall()
+                return
+            end
             local kw, kl = tostring(text):match("^K|([^|]+)|([%a,]*)$")          -- a guildmate's attunements
             if kw then StoreRow("keys", kw, kw .. "|" .. kl .. "|" .. time()); return end
             local gw = tostring(text):match("^G|([^|]+)|%-$")                    -- stopped looking for a group
