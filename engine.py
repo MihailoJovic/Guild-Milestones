@@ -8,7 +8,7 @@ FROZEN = bool(getattr(sys, "frozen", False))              # True when running as
 APP_DIR = Path(sys.executable).parent if FROZEN else Path(__file__).resolve().parent
 RES_DIR = Path(getattr(sys, "_MEIPASS", APP_DIR))          # where bundled files (addon, icon) live
 ICON = RES_DIR / "assets" / "gm.ico"
-APP_VERSION = "0.11.7"
+APP_VERSION = "0.11.8"
 REPO, BRANCH = "MihailoJovic/Guild-Milestones", "main"
 
 # Settings and memory live in your user profile, so replacing or deleting the app never wipes them.
@@ -69,7 +69,7 @@ DEFAULTS = {
     # v0.11: more boards and moments
     "fame_enabled": True, "attune_enabled": True, "crafters_enabled": True, "lfg_enabled": True,
     "event_mount": True, "event_attune": True, "recap": True,
-    "hardcore": False, "mvp_poll": True, "mvp_day": 4,
+    "hardcore": False, "mvp_poll": True, "mvp_day": 4, "chatlog_enabled": True,
     "goal_level": 0, "goal_date": "", "goal_raid": "mc", "goal_raid_count": 0,
     "level_msg": "🎉 Congrats **{name}** on hitting Level {level}!",
     "welcome_msg": "👋 Welcome to the guild, **{name}**! ({cls}, level {level})",
@@ -470,7 +470,7 @@ def process(snap, state, cfg, now):
                     add_fame(st, "cap", f"First to level {cap}", who, when=today)
                     if cfg.get("recap", True):
                         msgs.append(build_recap(st, who, cls, cap, today))
-        rec["level"] = level
+        rec["level"] = max(old, level)
 
     in_roster = {m["name"] for m in members}
     for name, rec in st["members"].items():               # left the guild, or from a guild you used to be in
@@ -573,6 +573,7 @@ def event_items(events, st, cfg, cls_of, lookup=item_lookup):
         return []
     seen_set, items, looked = set(seen), [], 0
     names = [short(n) for n in st.get("members", {})]
+    recent = st.setdefault("recent_events", {})
     min_q = int(cfg.get("loot_min_quality", 3))
     kills = {}                                             # boss -> everyone the addon heard killing it
     wk = st.setdefault("week", {})                         # weekly leaderboard counts
@@ -585,6 +586,12 @@ def event_items(events, st, cfg, cls_of, lookup=item_lookup):
             continue
         seen_set.add(key)
         who = match_member(short(ev["name"]), names)
+        if ev["kind"] in ("I", "D", "Q"):            # the same drop/death/quest from the chat log and the addon file
+            what = (ev["c"] if ev["kind"] == "I" else ev["a"]).lower()
+            rkey = f"{ev['kind']}|{who}|{what}"
+            if abs(ev["ts"] - recent.get(rkey, -10 ** 9)) < 1800:
+                continue
+            recent[rkey] = ev["ts"]
         color = class_color(cls_of.get(who.lower()))
         kind = ev["kind"]
         when = datetime.fromtimestamp(ev["ts"]).strftime("%Y-%m-%d") if ev["ts"] > 0 else ""
@@ -640,17 +647,19 @@ def event_items(events, st, cfg, cls_of, lookup=item_lookup):
         if kind == "I" and cfg.get("event_loot", True):
             try:
                 q, ilvl = (int(x) for x in ev["b"].split(":"))
-                item_id = int(ev["a"])
             except ValueError:
                 continue
+            item_id = int(ev["a"]) if str(ev["a"]).isdigit() else None   # the chat log only has the name
             if q < min_q:
                 continue
-            info = lookup(item_id) if looked < 5 else {}
+            info = lookup(item_id) if item_id and looked < 5 else {}
             looked += 1
             name = ev["c"] or info.get("name") or f"Item {item_id}"
             detail = QUALITY_NAMES.get(q, "") + (f" · item level {ilvl}" if ilvl else "")
             item = {"text": f"**{who}** looted **{name}**\n{detail}", "color": QUALITY_COLORS.get(q, color),
-                    "title": name, "url": f"https://www.wowhead.com/classic/item={item_id}", "silent": q < 4}
+                    "title": name, "silent": q < 4}
+            if item_id:
+                item["url"] = f"https://www.wowhead.com/classic/item={item_id}"
             if info.get("icon"):
                 item["thumb"] = info["icon"]
             items.append(item)
@@ -681,6 +690,8 @@ def event_items(events, st, cfg, cls_of, lookup=item_lookup):
     cutoff = max([0] + [k["ts"] for k in kills.values()]) - 86400
     st["boss_posted"] = {b: t for b, t in posted.items() if t >= cutoff}
     st["events_seen"] = (list(seen) + [k for k in keys if k not in set(seen)])[-500:]
+    newest = max([0] + list(recent.values()))
+    st["recent_events"] = {k: t for k, t in recent.items() if t >= newest - 86400}
     return items
 
 
@@ -1364,7 +1375,8 @@ def write_week_file(cfg, st):
     has_week = bool(st.get("week", {}).get("id"))
     title, lines = (week_title(st), week_lines(st)) if has_week else ("", [])
     line = addon_line(cfg)
-    key = hashlib.md5((title + "\n" + "\n".join(lines) + "\n" + line).encode("utf-8")).hexdigest()
+    key = hashlib.md5((title + "\n" + "\n".join(lines) + "\n" + line + str(cfg.get("chatlog_enabled", True)))
+                      .encode("utf-8")).hexdigest()
     target = folder / "Digest.lua"
     try:
         if f"-- key:{key}" in target.read_text(encoding="utf-8"):
@@ -1376,7 +1388,8 @@ def write_week_file(cfg, st):
                f"-- key:{key}\n"
                "GuildMilestonesConfig = {\n"
                f"    levels = {lua_str(m.group(1))},\n    cap = {m.group(2)},\n    tiers = {lua_str(m.group(3))},\n"
-               f"    goal = {m.group(4) or 0},\n    goaldate = {lua_str(m.group(5) or '')},\n}}\n")
+               f"    goal = {m.group(4) or 0},\n    goaldate = {lua_str(m.group(5) or '')},\n"
+               f"    chatlog = {1 if cfg.get('chatlog_enabled', True) else 0},\n}}\n")
     if has_week:
         body = ",\n".join("        " + lua_str(x) for x in lines)
         content += ("GuildMilestonesWeek = {\n"
@@ -1426,6 +1439,142 @@ class SharedStore:
         return self._call(action="status")
 
 
+# ------------------------------- the chat log -------------------------------
+# WoW writes chat to Logs\WoWChatLog.txt while you play (after /chatlog), in batches of about 50 KB, so news
+# reaches the app within minutes instead of waiting for a /reload. The guild announcement lines the addon
+# posts are turned back into news. Only the part of the file added since the last look is read.
+CHATLOG_NAME = "WoWChatLog.txt"
+CHATLOG_ROTATE = 50 * 1024 * 1024       # past this, set the file aside (only when WoW isn't using it)
+CHATLOG_MAX_AGE = 2 * 3600              # lines older than this are history, not news
+CHATLOG_STATE = DATA_DIR / "chatlog.json"
+GUILD_LINE = re.compile(r"^(\d{1,2})/(\d{1,2}) (\d{1,2}):(\d{2}):(\d{2})\.\d+\s+\|Hchannel:GUILD\|h\[Guild\]\|h ([^:]+): (.*)$")
+# The addon's default wording (DEFAULTS in GuildMilestones.lua). {name} can be one word or "First Surname".
+CHAT_NEWS = [
+    ("L", re.compile(r"^.+? just reached the level cap: level (\d+)!$")),
+    ("L", re.compile(r"^.+? just hit level (\d+)! Congrats!$")),
+    ("B", re.compile(r"^.+? and friends defeated (.+)!$")),
+    ("D", re.compile(r"^.+? has died in (.+)\.$")),
+    ("Q", re.compile(r"^.+? completed (.+)\.$")),
+    ("M:epic", re.compile(r"^.+? is now riding an epic mount!$")),
+    ("M:mount", re.compile(r"^.+? just got their first mount! No more walking\.$")),
+    ("I", re.compile(r"^.+? looted (.+)! \((\w+)(?:, ilvl (\d+))?\)$")),
+]
+QUALITY_BY_WORD = {name.lower(): q for q, name in QUALITY_NAMES.items()}
+
+
+def chat_news(line, now=None):
+    """One chat log line -> a piece of news, or None. News is ("level", who, level, ts) or ("event", event dict)."""
+    m = GUILD_LINE.match(line.rstrip("\r\n"))
+    if not m:
+        return None
+    mo, day, hh, mm, ss, sender, text = m.groups()
+    now = now or datetime.now()
+    try:
+        when = datetime(now.year, int(mo), int(day), int(hh), int(mm), int(ss))
+    except ValueError:
+        return None
+    if when > now + timedelta(days=1):                     # the log has no year: December's lines read in January
+        when = when.replace(year=now.year - 1)
+    ts = int(when.timestamp())
+    who = sender.strip()
+    for kind, pat in CHAT_NEWS:
+        n = pat.match(text)
+        if not n:
+            continue
+        if kind == "L":
+            return ("level", who, int(n.group(1)), ts)
+        if kind.startswith("M:"):
+            return ("event", {"kind": "M", "name": who, "ts": ts, "a": kind[2:], "b": "", "c": ""})
+        if kind == "I":
+            q = QUALITY_BY_WORD.get(n.group(2).lower())
+            if q is None:
+                return None
+            return ("event", {"kind": "I", "name": who, "ts": ts, "a": "", "b": f"{q}:{n.group(3) or 0}", "c": n.group(1)})
+        return ("event", {"kind": kind, "name": who, "ts": ts, "a": n.group(1), "b": "", "c": ""})
+    return None
+
+
+class ChatLog:
+    """Reads only what WoW added to the chat log since the last look. Remembers its place in chatlog.json."""
+    def __init__(self, cfg):
+        g = str(cfg.get("game_folder", "")).strip()
+        self.path = Path(g) / "Logs" / CHATLOG_NAME if g else None
+        saved = _read_json(CHATLOG_STATE) or {}
+        same = self.path and saved.get("path") == str(self.path)
+        self.pos = int(saved.get("pos", -1)) if same else -1   # -1 = never looked: start at the end
+        self.rest = b""
+
+    def _save(self):
+        try:
+            _write_json(CHATLOG_STATE, {"path": str(self.path), "pos": self.pos})
+        except Exception:
+            pass
+
+    def _maybe_rotate(self, size):
+        """A very big log is set aside as WoWChatLog.old.txt. Windows refuses while WoW has it open: then we wait."""
+        if size < CHATLOG_ROTATE:
+            return False
+        try:
+            os.replace(self.path, self.path.with_name("WoWChatLog.old.txt"))
+            self.pos, self.rest = 0, b""
+            self._save()
+            return True
+        except OSError:
+            return False
+
+    def poll(self, now=None):
+        """New news since the last look (a list, often empty). Never fails."""
+        if not self.path or not self.path.exists():
+            return []
+        try:
+            size = self.path.stat().st_size
+            if self.pos < 0:                                  # first look: only what's written from now on
+                self.pos = size
+                self._save()
+                return []
+            if size < self.pos:                               # a new file (WoW started over, or we set it aside)
+                self.pos, self.rest = 0, b""
+            if size == self.pos:
+                if self._maybe_rotate(size):
+                    return []
+                return []
+            with open(self.path, "rb") as f:
+                f.seek(self.pos)
+                data = self.rest + f.read(size - self.pos)
+            self.pos = size
+            *lines, self.rest = data.split(b"\n")             # keep a half-written last line for next time
+            self._save()
+        except OSError:
+            return []
+        now = now or datetime.now()
+        news = []
+        for raw in lines:
+            item = chat_news(raw.decode("utf-8", "replace"), now)
+            if item and now.timestamp() - (item[1]["ts"] if item[0] == "event" else item[3]) <= CHATLOG_MAX_AGE:
+                news.append(item)
+        return news
+
+
+def merge_chat_news(snap, news):
+    """Fold chat log news into a snapshot read from the addon's file: newer levels and extra events."""
+    if not news:
+        return snap
+    snap = copy.deepcopy(snap)
+    by_name = {short(m["name"]): m for m in snap["members"]}
+    for item in news:
+        if item[0] == "level":
+            _, who, level, ts = item
+            m = by_name.get(match_member(short(who), list(by_name)))
+            if m and level > m["level"]:
+                m["level"] = level
+            snap["updated"] = max(snap.get("updated", 0), ts)
+        else:
+            ev = item[1]
+            snap.setdefault("events", []).append(ev)
+            snap["updated"] = max(snap.get("updated", 0), ev["ts"])
+    return snap
+
+
 # --------------------------------- engine ---------------------------------
 class Engine:
     def __init__(self, cfg, log, status=None):
@@ -1435,7 +1584,19 @@ class Engine:
                                   cfg.get("device_id") or "pc", cfg.get("my_name") or "Officer") if self.shared else None)
         self.role, self.role_text, self.last_sync, self.uploaded_ts = "", "", 0.0, 0
         self.cache, self.outbox, self.fail_streak, self.warned = (0, None), [], 0, set()
+        self.chat = ChatLog(cfg) if cfg.get("chatlog_enabled", True) else None
+        self.pending_chat = []                       # chat log news not yet folded into a check
         self.pending_boards = {}
+
+    def poll_chat(self):
+        """Pick up news from the chat log. True if there is some."""
+        if not self.chat:
+            return False
+        news = self.chat.poll()
+        if news:
+            self.pending_chat += news
+            self.log(f"Chat log: {len(news)} new bit(s) of guild news.")
+        return bool(self.pending_chat)
 
     def check(self, force_digest=False):
         """One pass: read file, announce, update digest, save. Returns False if it should retry."""
@@ -1451,6 +1612,8 @@ class Engine:
                 self.log("Can't find the addon file yet. Log in with the addon on, then type /gms save in the game.")
                 return True
             snap = parse_file(path)
+            if snap["members"]:
+                snap = merge_chat_news(snap, self.pending_chat)
             if not snap["members"]:
                 if snap.get("legacy"):
                     self.log("This file was written by the OLD addon (v0.1). Replace the addon folder with the new one, "
@@ -1460,6 +1623,7 @@ class Engine:
                              "seconds to load after logging in, then type /gms save.")
                 return True
             st, msgs, notes = process(snap, load_state(), self.cfg, datetime.now())
+            self.pending_chat = []                       # folded in: the state below remembers it
             for n in notes:
                 self.log(n)
             # Remember what's waiting to be posted BEFORE posting, so a failure never posts anything twice.
@@ -1536,7 +1700,8 @@ class Engine:
                     if path != last_path:
                         last, last_path = 0, path
                     m = os.stat(path).st_mtime
-                    if m != last and time.time() >= retry_at:
+                    news = self.poll_chat()                # guild news from the chat log, no /reload needed
+                    if (m != last or news) and time.time() >= retry_at:
                         if self.check():
                             last = m
                         else:
@@ -1580,6 +1745,8 @@ class Engine:
                 self.warned.add("file")
                 self.log(f"Couldn't read the addon file here ({e}). Other officers' data can still be used.")
             return None
+        if snap["members"]:
+            snap = merge_chat_news(snap, self.pending_chat)
         if snap["members"] and snap["updated"] > self.uploaded_ts:
             return {"updated": snap["updated"], "members": snap["members"], "profs": snap["profs"],
                     "guild": snap.get("guild", ""), "keys": snap.get("keys", {}), "lfg": snap.get("lfg", []),
@@ -1589,6 +1756,7 @@ class Engine:
     def shared_step(self, force=False, force_digest=False):
         with _LOCK:
             now = time.time()
+            self.poll_chat()
             snap_up = self._local_snapshot()
             if not (force or snap_up or now - self.last_sync >= HEARTBEAT):
                 if self.role == "announcer" and self.outbox:
@@ -1601,6 +1769,7 @@ class Engine:
                 return False
             if snap_up:
                 self.uploaded_ts = snap_up["updated"]
+                self.pending_chat = []                   # uploaded: the shared service has it now
             if not res.get("leader"):
                 if res.get("reason") == "cooling down":
                     self._role("standby", "Standby: taking a short break after posting errors.")

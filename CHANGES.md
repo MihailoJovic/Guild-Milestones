@@ -1,5 +1,13 @@
 # What's new
 
+## v0.11.8
+**Guild news reaches Discord within minutes, without a /reload.**
+- The app now also reads WoW's chat log, which the game writes every few minutes while you play. Level-ups, loot, boss kills, mounts and deaths that the addon announces in guild chat reach Discord from there.
+- On the app's PC the addon switches chat logging on by itself. Members' PCs are left alone.
+- Nothing is posted twice: when the addon's own file catches up after a /reload, the app recognises the same news.
+- A very big chat log is set aside as WoWChatLog.old.txt (only while WoW isn't using it).
+- Turn it off in the app: Game & addon → "Read guild news from the chat log".
+
 ## v0.11.7
 **Item levels for the whole guild, and you hear from everyone who's online.**
 - Each player's addon now shares their average equipped item level: at login, after a gear change, and every 20 minutes.

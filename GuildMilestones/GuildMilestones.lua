@@ -1,4 +1,4 @@
--- Guild Milestones 0.11.7
+-- Guild Milestones 0.11.8
 --
 -- What it does (nothing to set up, just play):
 --   * Announces YOUR OWN milestones in guild chat the moment they happen: level milestones,
@@ -15,7 +15,7 @@ ns = ns or {}                         -- shared with UI.lua
 
 GuildMilestonesDB = GuildMilestonesDB or {}
 
-local VERSION = "0.11.7"
+local VERSION = "0.11.8"
 local PREFIX = "GMS1"                 -- hidden addon channel: lets other copies log what was announced
 local TAG = "|cfff2b84bGuild Milestones|r "
 local SCAN_INTERVAL = 60              -- seconds between roster requests
@@ -1270,6 +1270,14 @@ f:SetScript("OnEvent", function(_, event, ...)
         After(8, function() CheckSkills(false); skillsReady = true end)   -- baseline, announces nothing
         After(20, function() Tell("V|" .. VERSION) end)                    -- for the "newer version" notice
         After(12, function() CheckKeys(false) end)                         -- tell the guild our attunements
+        After(3, function()                -- the companion app reads the chat log: switch it on (app PCs only)
+            local c = rawget(_G, "GuildMilestonesConfig")
+            if type(c) ~= "table" or tonumber(c.chatlog) ~= 1 or not LoggingChat then return end
+            local ok, on = pcall(LoggingChat)
+            if ok and not on and pcall(LoggingChat, true) then
+                Say("chat logging switched on, so the companion app gets guild news without a /reload.")
+            end
+        end)
         After(30, function()                                               -- our profile, then a roll call:
             SendProfile(true)                                              -- everyone online answers with theirs
             Tell("R|" .. VERSION)

@@ -188,7 +188,7 @@ class App:
                   ("auto_start", "auto_update_addon", "announce_levels", "announce_firsts", "announce_tiers", "welcome_new",
                    "welcome_back", "digest_enabled", "ladder_enabled", "shared_on", "skip_shouted", "event_loot", "event_boss",
                    "event_death", "event_quest", "tray_on_close", "start_with_windows", "fame_enabled", "attune_enabled",
-                   "crafters_enabled", "lfg_enabled", "hardcore", "mvp_poll", "event_mount", "event_attune", "recap")}
+                   "crafters_enabled", "lfg_enabled", "hardcore", "mvp_poll", "event_mount", "event_attune", "recap", "chatlog_enabled")}
         self.week = tk.StringVar(value=E.WEEKDAYS[int(cfg["week_start"]) % 7])
         self.mvp_day = tk.StringVar(value=E.WEEKDAYS[int(cfg.get("mvp_day", 4)) % 7])
         self.goal_raid = tk.StringVar(value=next((k for k, v in self.RAIDS.items() if v == cfg.get("goal_raid")), "Molten Core"))
@@ -622,6 +622,10 @@ class App:
         self.addon_btn = Btn(row, "Install / update addon", self.install_addon, "ghost")
         self.addon_btn.pack(side="right")
         toggle_row(a, self.b["auto_update_addon"], "Keep the addon up to date when this app updates", pady=(14, 0))
+        toggle_row(a, self.b["chatlog_enabled"], "Read guild news from the chat log (no /reload needed)",
+                   "WoW writes chat to a log file every few minutes while you play. The app reads the guild "
+                   "announcements from it, so Discord hears about level-ups, loot and bosses without a /reload. "
+                   "The addon switches logging on for you (or type /chatlog).")
         self.file_lbl = label(a, "", muted=True)
         self.file_lbl.pack(anchor="w", pady=(10, 0))
         label(a, "In game: /gms opens the Guild Milestones window. After the app changes settings, type /reload.",

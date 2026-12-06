@@ -24,8 +24,13 @@ W.roster = { row("Stronk Bmf", 32, "Warrior", "Player-1-0001"), row("Nevidjeno C
              row("Tic Tac", 39, "Priest", "Player-1-0003") }
 LOOT_ITEM_SELF = "You receive loot: %s."
 
+local logging = false
+function LoggingChat(on) if on ~= nil then logging = on end return logging end
+GuildMilestonesConfig = { levels = "10,20", cap = 60, tiers = "75", chatlog = 1 }   -- what the app writes on its PC
 W.loadAddon()
-W.fire("PLAYER_LOGIN"); W.run(); W.clear()
+W.fire("PLAYER_LOGIN"); W.run()
+check("chat logging switched on where the app runs", logging == true and W.printed("chat logging switched on"))
+W.clear()
 
 W.skillRows[2].skillRank = 150
 W.skillRows[4].skillRank = 150

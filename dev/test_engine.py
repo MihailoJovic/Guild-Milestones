@@ -412,5 +412,73 @@ check("its mount stat is cleared", st14["stats"]["Stronk Bmf"].get("mount", 0) <
 check("name matching", E.match_member("Tic", ["Tic Tac", "Stronk Bmf"]) == "Tic Tac" and
       E.match_member("Tic", ["Tic Tac", "Tic Toc"]) == "Tic" and E.match_member("Zed", ["Tic Tac"]) == "Zed")
 
+# ---------------------------------------------------------------- v0.11.8: news from the chat log, no /reload
+from datetime import datetime as _dtc
+now_c = _dtc(2026, 12, 6, 21, 45)
+G = "|Hchannel:GUILD|h[Guild]|h"
+n = E.chat_news(f"12/6 21:39:58.178  {G} Cixlock Wrynn: Cixlock looted Orb of Dar'Orahil! (Rare, ilvl 40)", now_c)
+check("chat log: loot line", n and n[0] == "event" and n[1]["kind"] == "I" and n[1]["c"] == "Orb of Dar'Orahil"
+      and n[1]["b"] == "3:40" and n[1]["name"] == "Cixlock Wrynn", n)
+check("chat log: loot without item level", E.chat_news(f"12/6 21:40:00.000  {G} Thc Dopamin: Thc looted Sealed Artisan's Writ! (Rare)", now_c)[1]["b"] == "3:0")
+check("chat log: level line", E.chat_news(f"12/6 21:40:01.000  {G} Stronk Bmf: Stronk just hit level 40! Congrats!", now_c)[:3] == ("level", "Stronk Bmf", 40))
+check("chat log: boss line", E.chat_news(f"12/6 21:40:02.000  {G} Nevidjeno Crn: Nevidjeno and friends defeated Relic Guardian!", now_c)[1]["a"] == "Relic Guardian")
+check("chat log: mount line (full name)", E.chat_news(f"12/6 21:40:03.000  {G} Tic Tac: Tic Tac is now riding an epic mount!", now_c)[1]["a"] == "epic")
+check("chat log: ordinary guild chat ignored", E.chat_news(f"12/6 21:40:04.000  {G} Tic Tac: anyone for SM?", now_c) is None)
+check("chat log: other channels ignored", E.chat_news("12/6 21:40:05.000  |Hchannel:PARTY|h[Party]|h Tic Tac: Tic just hit level 41! Congrats!", now_c) is None)
+check("chat log: December lines read in January", E.chat_news(f"12/31 23:59:00.000  {G} A B: A just hit level 20! Congrats!", _dtc(2027, 1, 1, 0, 5))[3] == int(_dtc(2026, 12, 31, 23, 59).timestamp()))
+
+# the reader: start at the end, then only what's new, half-written lines kept for later
+logs = game / "Logs"
+logs.mkdir(exist_ok=True)
+clog = logs / "WoWChatLog.txt"
+clog.write_text(f"12/6 20:00:00.000  {G} Old News: Old just hit level 10! Congrats!\n", encoding="utf-8")
+if E.CHATLOG_STATE.exists():
+    E.CHATLOG_STATE.unlink()
+reader = E.ChatLog(cfg(game_folder=str(game)))
+check("first look skips the old history", reader.poll(now_c) == [])
+stamp = now_c.strftime("%m/%d %H:%M:%S").lstrip("0").replace("/0", "/")
+with open(clog, "a", encoding="utf-8") as f:
+    f.write(f"{stamp}.000  {G} P3-R: P3 just hit level 20! Congrats!\n{stamp}.100  {G} P4-R: P4 looted Shiny")
+news = reader.poll(now_c)
+check("new lines are read", len(news) == 1 and news[0][:3] == ("level", "P3-R", 20), news)
+with open(clog, "a", encoding="utf-8") as f:
+    f.write(" Thing! (Epic, ilvl 50)\n")
+news = reader.poll(now_c)
+check("a half-written line is finished later", len(news) == 1 and news[0][1]["c"] == "Shiny Thing", news)
+check("its place is remembered across restarts", E.ChatLog(cfg(game_folder=str(game))).poll(now_c) == [])
+
+# the engine: a level-up from the chat log posts without the addon file changing
+E.save_state({})
+os.remove(E.STATE_FILE)
+write_sv([(f"P{i}", 9) for i in range(5)])
+fake.calls.clear(); fake.fail_after = None
+eng_c = E.Engine(cfg(game_folder=str(game), welcome_new=True, mvp_poll=False), lambda t: None)
+eng_c.check()                                                     # baseline
+eng_c.pending_chat = [("level", "P2-R", 20, int(time.time())),
+                      ("event", {"kind": "I", "name": "P1-R", "ts": int(time.time()), "a": "", "b": "4:50", "c": "Shiny Thing"})]
+fake.calls.clear()
+eng_c.check()
+posted = json.dumps([c[2] for c in fake.posts()])
+check("level-up from the chat log is posted", "P2" in posted and "Level 20" in posted, posted[:300])
+check("loot from the chat log is posted (no Wowhead link)", "Shiny Thing" in posted and "wowhead" not in posted.split("Shiny Thing")[1][:200])
+check("news is folded in only once", eng_c.pending_chat == [])
+# later the addon file catches up with the same level and the same drop (now with its item ID)
+fake.calls.clear()
+sv_text = (sv / "GuildMilestones.lua").read_text(encoding="utf-8").replace('"P2-R|9|', '"P2-R|20|')
+sv_text = sv_text.replace('["updated"] = 5,', '["updated"] = 6,\n["events"] = {\n"I|P1-R|%d|9999|4:50|Shiny Thing",\n},' % int(time.time()))
+(sv / "GuildMilestones.lua").write_text(sv_text, encoding="utf-8")
+eng_c.check()
+again = json.dumps([c[2] for c in fake.posts()])
+check("no second post when the addon file catches up", "Level 20" not in again and "Shiny Thing" not in again, again[:300])
+check("the level stays where the chat log put it", E.load_state()["members"]["P2-R"]["level"] == 20)
+
+# a huge log is set aside (only when WoW isn't writing to it)
+old_rotate = E.CHATLOG_ROTATE
+E.CHATLOG_ROTATE = 10
+reader = E.ChatLog(cfg(game_folder=str(game)))
+reader.poll(now_c)
+check("a big chat log is set aside", (logs / "WoWChatLog.old.txt").exists() and not clog.exists())
+E.CHATLOG_ROTATE = old_rotate
+
 print(f"{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
