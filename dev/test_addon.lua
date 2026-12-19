@@ -12,7 +12,7 @@ check("members' PCs (no app) leave chat logging alone", logSwitched == false)
 check("login prints ready line", W.printed("ready"))
 check("prefix registered", W.prefix == "GMS1")
 check("panel registered", W.category ~= nil)
-check("version hello sent at login", W.addon[1] and W.addon[1].text == "V|0.11.8", W.addon[1] and W.addon[1].text)
+check("version hello sent at login", W.addon[1] and W.addon[1].text == "V|0.11.9", W.addon[1] and W.addon[1].text)
 W.clear()
 
 -- 2. levels
@@ -82,11 +82,11 @@ for i = 1, 400 do W.fire("CHAT_MSG_ADDON", "GMS1", "L|Bob|" .. i, "GUILD", "Bob-
 check("heard log capped at 300", #GuildMilestonesDB.heard == 300, #GuildMilestonesDB.heard)
 
 -- 9. roster snapshot
-W.fire("GUILD_ROSTER_UPDATE")
+W.ns.ForgetGuildInfoRead(); W.fire("GUILD_ROSTER_UPDATE")
 check("snapshot members", GuildMilestonesDB.members and #GuildMilestonesDB.members == 2)
 check("snapshot row", GuildMilestonesDB.members[1] == "Thrall-Realm|60|SHAMAN|0|0", GuildMilestonesDB.members[1])
 check("snapshot profs", GuildMilestonesDB.profs and #GuildMilestonesDB.profs == 3, GuildMilestonesDB.profs and #GuildMilestonesDB.profs)
-check("snapshot version", GuildMilestonesDB.version == 3 and GuildMilestonesDB.addon == "0.11.8")
+check("snapshot version", GuildMilestonesDB.version == 3 and GuildMilestonesDB.addon == "0.11.9")
 
 -- 10. crafters
 slash("crafters")
@@ -173,7 +173,7 @@ check("overview fills with recent events", not W.printed("couldn't fill"), W.out
 -- guild-wide settings from the Guild Info text
 W.guildInfo = "Welcome friends! Be nice.\n[GMS L=5,15 C=20 T=75]\nRaid Tue"
 function GetGuildInfoText() return W.guildInfo end
-W.fire("GUILD_ROSTER_UPDATE")
+W.ns.ForgetGuildInfoRead(); W.fire("GUILD_ROSTER_UPDATE")
 W.clear(); W.fire("PLAYER_LEVEL_UP", 15); W.run()
 check("guild levels used", W.chat[1] and W.chat[1].text:find("level 15"), W.chat[1] and W.chat[1].text)
 W.clear(); W.fire("PLAYER_LEVEL_UP", 10); W.run()
@@ -198,7 +198,7 @@ W.guildInfo = ""; set = nil
 function CanEditGuildInfo() return false end
 slash("publish")
 check("non-officer cannot publish", set == nil and W.printed("can't edit"))
-W.guildInfo = "Welcome\n[GMS L=10,25 C=60 T=75,150]"; W.fire("GUILD_ROSTER_UPDATE")
+W.guildInfo = "Welcome\n[GMS L=10,25 C=60 T=75,150]"; W.ns.ForgetGuildInfoRead(); W.fire("GUILD_ROSTER_UPDATE")
 check("settings panel shows guild text", true)
 GuildMilestonesDB.guildCfg = nil
 
@@ -336,7 +336,7 @@ check("save asks for /reload", W.printed("/reload") and not W.reloaded)
 
 -- guild name stored with the snapshot
 GetGuildInfo = function() return "Friends Forever" end
-W.fire("GUILD_ROSTER_UPDATE")
+W.ns.ForgetGuildInfoRead(); W.fire("GUILD_ROSTER_UPDATE")
 check("snapshot remembers the guild", GuildMilestonesDB.guild == "Friends Forever", GuildMilestonesDB.guild)
 
 -- version notice
@@ -346,7 +346,7 @@ check("newer version noticed", W.printed("v0.12.0") and W.printed("Jaina"))
 W.clear(); W.fire("CHAT_MSG_ADDON", "GMS1", "V|0.12.0", "GUILD", "Jaina-Realm")
 check("notice only once per session", not W.printed("v0.12.0"))
 W.clear(); W.fire("CHAT_MSG_ADDON", "GMS1", "V|0.8.1", "GUILD", "Bob-Realm")
-check("older copy gets told our version", W.addon[1] and W.addon[1].text == "V|0.11.8", W.addon[1] and W.addon[1].text)
+check("older copy gets told our version", W.addon[1] and W.addon[1].text == "V|0.11.9", W.addon[1] and W.addon[1].text)
 local nHeard = #GuildMilestonesDB.heard
 W.fire("CHAT_MSG_ADDON", "GMS1", "V|0.8.1", "GUILD", "Bob-Realm")
 check("version messages are not logged as events", #GuildMilestonesDB.heard == nHeard)
@@ -364,7 +364,7 @@ W.ns.pages.settings.selectors.minimap.step(1)
 check("minimap shown again", GuildMilestonesMinimapButton:IsShown())
 GuildMilestonesMinimapButton.scripts.OnEnter(GuildMilestonesMinimapButton)
 check("tooltip shows", W.tooltip == "Guild Milestones")
-check("welcomed once", GuildMilestonesDB.welcomed == "0.11.8")
+check("welcomed once", GuildMilestonesDB.welcomed == "0.11.9")
 
 -- v0.11: mounts, attunements, looking for group
 W.clear(); GuildMilestonesDB.events = nil
@@ -449,7 +449,7 @@ W.guildInfo = "Hi"; local setTo
 function SetGuildInfoText(t) setTo = t; W.guildInfo = t end
 slash("publish")
 check("goal published", setTo and setTo:find("G=40 D=20261209]", 1, true), setTo)
-W.fire("GUILD_ROSTER_UPDATE")
+W.ns.ForgetGuildInfoRead(); W.fire("GUILD_ROSTER_UPDATE")
 check("goal read back", W.ns.GuildConfig().G == "40" and W.ns.GuildConfig().D == "20261209")
 W.clear(); W.ns.Open("race")
 check("race tab with goal fills", not W.printed("couldn't fill"), W.out[1])

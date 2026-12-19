@@ -1,4 +1,4 @@
--- Guild Milestones 0.11.8
+-- Guild Milestones 0.11.9
 --
 -- What it does (nothing to set up, just play):
 --   * Announces YOUR OWN milestones in guild chat the moment they happen: level milestones,
@@ -15,7 +15,7 @@ ns = ns or {}                         -- shared with UI.lua
 
 GuildMilestonesDB = GuildMilestonesDB or {}
 
-local VERSION = "0.11.8"
+local VERSION = "0.11.9"
 local PREFIX = "GMS1"                 -- hidden addon channel: lets other copies log what was announced
 local TAG = "|cfff2b84bGuild Milestones|r "
 local SCAN_INTERVAL = 60              -- seconds between roster requests
@@ -150,7 +150,18 @@ local function MaxLevel()
 end
 
 -- ------------------------------------------------------- guild-wide settings
-local function ReadGuildConfig()
+-- WoW: Forever blocks reading Guild Info during combat (it shows as ADDON_ACTION_BLOCKED, even inside pcall),
+-- so never try then. Outside combat, once a minute is plenty: the settings hardly ever change.
+local lastInfoRead = nil
+local function InCombat()
+    local ok, yes = pcall(function() return InCombatLockdown and InCombatLockdown() end)
+    return ok and yes and true or false
+end
+
+local function ReadGuildConfig(force)
+    if InCombat() then return end
+    if not force and lastInfoRead and time() - lastInfoRead < 60 then return end
+    lastInfoRead = time()
     local ok, text = pcall(function() return GetGuildInfoText and GetGuildInfoText() or "" end)
     if not ok or type(text) ~= "string" or text == "" then return end
     local body = text:match("%[GMS%s+([^%]]*)%]")
@@ -176,6 +187,10 @@ end
 local publishedOnce = false
 -- Officers only: copy the settings the companion app wrote into the guild's Info text.
 local function PublishConfig(manual)
+    if InCombat() then                        -- Guild Info can't be touched in combat on Forever
+        if manual then Say("Not during combat. Try /gms publish again after the fight.") end
+        return
+    end
     local c = rawget(_G, "GuildMilestonesConfig")
     if type(c) ~= "table" then
         if manual then Say("No settings from the companion app yet. Open the app (Milestones tab), then /reload.") end
@@ -1073,10 +1088,10 @@ SlashCmdList["GUILDMILESTONES"] = function(msg)
             if left > 0 then Say("Posted. %d more waiting: /gms post again, or click Post on the bar.", left) end
         end
     elseif cmd == "publish" then
-        ReadGuildConfig()
+        ReadGuildConfig(true)
         PublishConfig(true)
     elseif cmd == "guild" then
-        ReadGuildConfig()
+        ReadGuildConfig(true)
         if guildCfg.L or guildCfg.C or guildCfg.T then
             Say("Set by your guild: levels %s, cap %s, skill tiers %s", guildCfg.L ~= "" and guildCfg.L or "none",
                 (tonumber(guildCfg.C) or 0) > 0 and guildCfg.C or "automatic", guildCfg.T ~= "" and guildCfg.T or "none")
@@ -1215,6 +1230,7 @@ ns.OnGuildLine = OnGuildLine
 -- ------------------------------------------------- shared with the window (UI.lua)
 ns.VERSION, ns.S, ns.Set, ns.Say, ns.Short, ns.NumSet = VERSION, S, Set, Say, Short, NumSet
 ns.MaxLevel, ns.Preview, ns.ReadGuildConfig, ns.RequestRoster = MaxLevel, Preview, ReadGuildConfig, RequestRoster
+function ns.ForgetGuildInfoRead() lastInfoRead = nil end   -- tests: let the next roster update read again
 ns.QUALITY_NAME = QUALITY_NAME
 ns.PostNext = PostNext
 function ns.Ready() return #ready, ready[1] end

@@ -149,6 +149,20 @@ for _, m in ipairs(W.addon) do if m.text:match("^P|") then updates = updates + 1
 check("a gear change shares the new item level once", updates == 1 and profile("Stronk Bmf"):match("^Stronk Bmf|18|"), updates .. " " .. profile("Stronk Bmf"))
 C_Item, GetInventoryItemLink, GetItemInfoInstant = nil, nil, realInstant
 
+-- v0.11.9: Forever blocks reading Guild Info in combat (ADDON_ACTION_BLOCKED), so never try then
+local reads = 0
+function GetGuildInfoText() reads = reads + 1; return "[GMS L=10,20 C=60 T=75]" end
+InCombatLockdown = function() return true end
+W.fire("GUILD_ROSTER_UPDATE"); W.fire("GUILD_ROSTER_UPDATE")
+check("no Guild Info read during combat", reads == 0, reads)
+InCombatLockdown = function() return false end
+W.ns.ForgetGuildInfoRead()                                            -- pretend a minute has passed since login
+W.fire("GUILD_ROSTER_UPDATE")
+check("read again once out of combat", reads == 1, reads)
+W.fire("GUILD_ROSTER_UPDATE"); W.fire("GUILD_ROSTER_UPDATE")
+check("at most once a minute", reads == 1, reads)
+InCombatLockdown = nil
+
 -- the troubleshooting log
 W.clear(); SlashCmdList["GUILDMILESTONES"]("debug")
 check("/gms debug shows who I am and what arrived", W.printed("you are 'Stronk Bmf'") and W.printed("Read from guild chat: 5"), W.out[1])

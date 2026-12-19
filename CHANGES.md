@@ -1,5 +1,10 @@
 # What's new
 
+## v0.11.9
+**No more "AddOn GuildMilestones tried to call a protected function" errors during fights.**
+- WoW: Forever doesn't let addons read the Guild Info text during combat. The addon now waits until the fight is over, and reads it at most once a minute.
+- /gms publish politely waits for the fight to end, too.
+
 ## v0.11.8
 **Guild news reaches Discord within minutes, without a /reload.**
 - The app now also reads WoW's chat log, which the game writes every few minutes while you play. Level-ups, loot, boss kills, mounts and deaths that the addon announces in guild chat reach Discord from there.
